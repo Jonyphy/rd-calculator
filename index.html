@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rotor-Diameter (RD) Calculator</title>
+  <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.2/dist/proj4.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet" />
+  <style>
+    body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial; }
+    .glass { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(10px); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .card { border-radius: 1rem; box-shadow: 0 10px 30px rgba(0,0,0,.06); }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 text-gray-800">
+  <div class="max-w-6xl mx-auto py-10 px-6">
+    <header class="mb-8">
+      <h1 class="text-3xl font-bold">Rotor‑Diameter (RD) Calculator</h1>
+      <p class="text-sm text-gray-600 mt-2">Compute pairwise distances and RD (distance / reference rotor diameter). Supports multiple coordinate systems and optional directional metrics.</p>
+    </header>
+
+    <!-- Coordinate System Panel -->
+    <section class="card glass p-5 mb-6">
+      <h2 class="text-xl font-semibold mb-3">Coordinate Systems</h2>
+      <div class="grid md:grid-cols-2 gap-4">
+        <div>
+          <label class="font-semibold">Input CRS</label>
+          <select id="inputCRS" class="mt-1 w-full border rounded-lg p-2">
+            <option value="EPSG:4326">EPSG:4326 – WGS84 (lat, lon)</option>
+            <option value="EPSG:25832">EPSG:25832 – ETRS89 / UTM zone 32N (m)</option>
+            <option value="EPSG:25833">EPSG:25833 – ETRS89 / UTM zone 33N (m)</option>
+            <option value="EPSG:32632">EPSG:32632 – WGS84 / UTM zone 32N (m)</option>
+            <option value="EPSG:32633">EPSG:32633 – WGS84 / UTM zone 33N (m)</option>
+            <option value="AUTO_UTM_WGS84">Auto UTM (WGS84) by longitude</option>
+            <option value="CUSTOM">Custom proj4 string…</option>
+          </select>
+          <textarea id="inputCRSCustom" class="mt-2 w-full border rounded-lg p-2 mono hidden" rows="3" placeholder="Paste a proj4 definition here if you selected 'Custom' above"></textarea>
+        </div>
+        <div>
+          <label class="font-semibold">Working/Calculation CRS (meters)</label>
+          <select id="workCRS" class="mt-1 w-full border rounded-lg p-2">
+            <option value="EPSG:25832">EPSG:25832 – ETRS89 / UTM zone 32N (m)</option>
+            <option value="EPSG:25833" selected>EPSG:25833 – ETRS89 / UTM zone 33N (m)</option>
+            <option value="EPSG:32632">EPSG:32632 – WGS84 / UTM zone 32N (m)</option>
+            <option value="EPSG:32633">EPSG:32633 – WGS84 / UTM zone 33N (m)</option>
+            <option value="AUTO_UTM_WGS84">Auto UTM (WGS84) by longitude</option>
+            <option value="CUSTOM">Custom proj4 string…</option>
+          </select>
+          <textarea id="workCRSCustom" class="mt-2 w-full border rounded-lg p-2 mono hidden" rows="3" placeholder="Paste a proj4 definition here if you selected 'Custom' above"></textarea>
+          <p class="text-xs text-gray-600 mt-2">Distances are computed in the <span class="font-semibold">Working CRS</span>. Choose a projected CRS in meters for accurate distances.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Entry Panel -->
+    <section class="card glass p-5 mb-6">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xl font-semibold">Turbines</h2>
+        <div class="space-x-2">
+          <button id="addRow" class="px-3 py-1.5 bg-indigo-600 text-white rounded-lg">Add Row</button>
+          <button id="loadDemo" class="px-3 py-1.5 bg-gray-800 text-white rounded-lg">Load Demo</button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto mt-4">
+        <table class="w-full text-sm" id="turbTable">
+          <thead>
+            <tr class="text-left bg-white">
+              <th class="p-2">Name / ID</th>
+              <th class="p-2">X (Easting / Lon)</th>
+              <th class="p-2">Y (Northing / Lat)</th>
+              <th class="p-2">Rotor D [m]</th>
+              <th class="p-2">Delete</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="mt-3 grid md:grid-cols-2 gap-4">
+        <textarea id="pasteCSV" class="w-full border rounded-lg p-2 mono" rows="4" placeholder="Paste rows (CSV / TSV): id,x,y,D\nRB12,483590,5666289,126\nRB14.2,484124,5666024,162"></textarea>
+        <div class="flex items-start gap-2">
+          <button id="pasteBtn" class="px-3 py-2 bg-gray-700 text-white rounded-lg">Paste → Rows</button>
+          <button id="clearRows" class="px-3 py-2 bg-gray-200 rounded-lg">Clear</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Options & Run -->
+    <section class="card glass p-5 mb-6">
+      <div class="grid md:grid-cols-3 gap-4">
+        <div>
+          <label class="font-semibold">Wind direction (optional)</label>
+          <input id="windDir" type="number" min="0" max="360" step="0.1" class="mt-1 w-full border rounded-lg p-2" placeholder="Degrees FROM North (cw), e.g. 270"/>
+          <p class="text-xs text-gray-500 mt-1">If set, RD∥ and RD⊥ are included using the <em>target</em> turbine's D.</p>
+        </div>
+        <div>
+          <label class="font-semibold">RD Convention</label>
+          <select id="rdMode" class="mt-1 w-full border rounded-lg p-2">
+            <option value="target">Use target/neighbor D (i→j uses Dj)</option>
+            <option value="max">Use max(Di, Dj)</option>
+            <option value="geom">Use geometric mean √(Di·Dj)</option>
+          </select>
+        </div>
+        <div class="flex items-end">
+          <button id="runBtn" class="w-full px-4 py-3 bg-green-600 text-white rounded-xl text-lg">Compute RD</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section class="card glass p-5 mb-16">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xl font-semibold">Results</h2>
+        <div class="space-x-2">
+          <button id="downloadCSV" class="px-3 py-1.5 bg-indigo-600 text-white rounded-lg disabled:opacity-50" disabled>Download CSV</button>
+        </div>
+      </div>
+      <div id="results" class="mt-4 overflow-x-auto"></div>
+    </section>
+
+    <footer class="text-xs text-gray-500">
+      <p>Tip: Use a projected Working CRS in meters (e.g., ETRS89/UTM) to avoid distance distortion. RD = distance / reference D.</p>
+    </footer>
+  </div>
+
+<script>
+// --- Proj4 definitions we may need ---
+const defs = {
+  "EPSG:4326": "+proj=longlat +datum=WGS84 +no_defs",
+  "EPSG:25832": "+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs",
+  "EPSG:25833": "+proj=utm +zone=33 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs",
+  "EPSG:32632": "+proj=utm +zone=32 +datum=WGS84 +units=m +no_defs",
+  "EPSG:32633": "+proj=utm +zone=33 +datum=WGS84 +units=m +no_defs",
+};
+
+function getCRSDef(selectEl, customEl) {
+  const v = selectEl.value;
+  if (v === 'CUSTOM') return customEl.value.trim();
+  if (v === 'AUTO_UTM_WGS84') return 'AUTO_UTM_WGS84';
+  return defs[v];
+}
+
+function ensureProj(crsDef, sampleLon=null) {
+  if (crsDef === 'AUTO_UTM_WGS84') {
+    if (sampleLon == null) throw new Error('Auto UTM requires at least one longitude sample.');
+    const zone = Math.floor((sampleLon + 180)/6) + 1;
+    return `+proj=utm +zone=${zone} +datum=WGS84 +units=m +no_defs`;
+  }
+  if (!crsDef) throw new Error('CRS definition missing');
+  return crsDef;
+}
+
+function addRow(id="", x="", y="", D="") {
+  const tbody = document.querySelector('#turbTable tbody');
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td class="p-2"><input class="w-40 border rounded p-1" value="${id}"></td>
+    <td class="p-2"><input class="w-40 border rounded p-1" value="${x}"></td>
+    <td class="p-2"><input class="w-40 border rounded p-1" value="${y}"></td>
+    <td class="p-2"><input class="w-28 border rounded p-1" value="${D}"></td>
+    <td class="p-2"><button class="px-2 py-1 bg-red-500 text-white rounded">✕</button></td>`;
+  tbody.appendChild(tr);
+  tr.querySelector('button').addEventListener('click', () => tr.remove());
+}
+
+function parseRows() {
+  const rows = [];
+  document.querySelectorAll('#turbTable tbody tr').forEach(tr => {
+    const [idEl, xEl, yEl, dEl] = tr.querySelectorAll('input');
+    const id = idEl.value.trim();
+    const x = parseFloat(xEl.value);
+    const y = parseFloat(yEl.value);
+    const D = parseFloat(dEl.value);
+    if (!id || !isFinite(x) || !isFinite(y) || !isFinite(D)) return;
+    rows.push({id, x, y, D});
+  });
+  return rows;
+}
+
+function pasteToRows(text) {
+  const lines = text.trim().split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    const parts = line.split(/[;,\t]/).map(s => s.trim());
+    if (parts.length < 4) continue;
+    const [id, x, y, D] = parts;
+    addRow(id, x, y, D);
+  }
+}
+
+function projectAll(rows, fromDef, toDef) {
+  // If input CRS is geographic and work=Auto UTM, we need a lon sample
+  let projFrom = ensureProj(fromDef, rows.length ? rows[0].x : null);
+  let projTo;
+  if (toDef === 'AUTO_UTM_WGS84') {
+    // pick based on first row's longitude (already in input CRS – handle both cases)
+    // We need longitude in WGS84; if input not 4326, we transform first point to 4326 to get lon
+    let lonSample;
+    if (projFrom.includes('+proj=longlat')) {
+      lonSample = rows[0].x;
+    } else {
+      // transform first point to WGS84 longlat
+      const to4326 = defs['EPSG:4326'];
+      const p = proj4(projFrom, to4326, [rows[0].x, rows[0].y]);
+      lonSample = p[0];
+    }
+    projTo = ensureProj('AUTO_UTM_WGS84', lonSample);
+  } else {
+    projTo = ensureProj(toDef, rows.length ? rows[0].x : null);
+  }
+
+  // Build transformer
+  const transformer = (pt) => proj4(projFrom, projTo, [pt.x, pt.y]);
+  return rows.map(r => {
+    const [E,N] = transformer(r);
+    return { id: r.id, E, N, D: r.D };
+  });
+}
+
+function centerDistance(a, b) {
+  const dx = b.E - a.E; const dy = b.N - a.N;
+  const r = Math.hypot(dx, dy);
+  return { r, dx, dy };
+}
+
+function rdRef(Di, Dj, mode) {
+  if (mode === 'target') return Dj;
+  if (mode === 'max') return Math.max(Di, Dj);
+  if (mode === 'geom') return Math.sqrt(Di * Dj);
+  return Dj;
+}
+
+function directional(dx, dy, Dref, windFromDeg) {
+  const th = windFromDeg * Math.PI/180;
+  const xs =  dx * Math.sin(th) + dy * Math.cos(th);
+  const yc =  dx * Math.cos(th) - dy * Math.sin(th);
+  return { RDpar: Math.abs(xs)/Dref, RDperp: Math.abs(yc)/Dref };
+}
+
+function compute() {
+  const inputSel = document.getElementById('inputCRS');
+  const workSel = document.getElementById('workCRS');
+  const fromDef = getCRSDef(inputSel, document.getElementById('inputCRSCustom'));
+  const toDef = getCRSDef(workSel, document.getElementById('workCRSCustom'));
+  const windDirVal = document.getElementById('windDir').value.trim();
+  const windDir = windDirVal === '' ? null : parseFloat(windDirVal);
+  const mode = document.getElementById('rdMode').value;
+
+  const rowsRaw = parseRows();
+  if (rowsRaw.length < 2) { alert('Add at least two turbines.'); return; }
+
+  // Project all to working CRS (meters)
+  const rows = projectAll(rowsRaw, fromDef, toDef);
+
+  // Pairwise ordered results
+  const out = [];
+  for (let i=0; i<rows.length; i++) {
+    for (let j=0; j<rows.length; j++) {
+      if (i===j) continue;
+      const a = rows[i], b = rows[j];
+      const {r, dx, dy} = centerDistance(a, b);
+      const Dref = rdRef(a.D, b.D, mode);
+      const RD = r / Dref;
+      const rec = {from: a.id, to: b.id, distance_m: +r.toFixed(3), RD: +RD.toFixed(3), D_ref_used: +Dref.toFixed(3)};
+      if (windDir != null && isFinite(windDir)) {
+        const dir = directional(dx, dy, Dref, windDir);
+        rec.RD_parallel = +dir.RDpar.toFixed(3);
+        rec.RD_perp = +dir.RDperp.toFixed(3);
+        rec.wind_from_deg = windDir;
+      }
+      out.push(rec);
+    }
+  }
+
+  // Sort for readability
+  out.sort((a,b)=> a.from===b.from ? a.RD-b.RD : a.from.localeCompare(b.from));
+  renderTable(out);
+
+  // Enable CSV download
+  document.getElementById('downloadCSV').disabled = false;
+  document.getElementById('downloadCSV').onclick = () => downloadCSV(out);
+}
+
+function renderTable(rows) {
+  if (!rows.length) { document.getElementById('results').innerHTML = ''; return; }
+  const cols = Object.keys(rows[0]);
+  const thead = `<thead><tr>${cols.map(c=>`<th class='px-2 py-1 text-left bg-white'>${c}</th>`).join('')}</tr></thead>`;
+  const tbody = `<tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td class='px-2 py-1 whitespace-nowrap'>${r[c]}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  document.getElementById('results').innerHTML = `<table class='w-full text-sm'>${thead}${tbody}</table>`;
+}
+
+function downloadCSV(rows) {
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const lines = [cols.join(','), ...rows.map(r => cols.map(c => r[c]).join(','))];
+  const blob = new Blob([lines.join('\n')], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'rd_results.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// --- UI wiring ---
+const inputCRS = document.getElementById('inputCRS');
+const workCRS = document.getElementById('workCRS');
+inputCRS.addEventListener('change', ()=>{
+  document.getElementById('inputCRSCustom').classList.toggle('hidden', inputCRS.value !== 'CUSTOM');
+});
+workCRS.addEventListener('change', ()=>{
+  document.getElementById('workCRSCustom').classList.toggle('hidden', workCRS.value !== 'CUSTOM');
+});
+
+document.getElementById('addRow').addEventListener('click', ()=> addRow());
+document.getElementById('pasteBtn').addEventListener('click', ()=> pasteToRows(document.getElementById('pasteCSV').value));
+document.getElementById('clearRows').addEventListener('click', ()=>{ document.querySelector('#turbTable tbody').innerHTML=''; });
+document.getElementById('runBtn').addEventListener('click', compute);
+document.getElementById('loadDemo').addEventListener('click', ()=>{
+  document.querySelector('#turbTable tbody').innerHTML='';
+  addRow('RB12', 483590, 5666289, 126);
+  addRow('RB14.2', 484124, 5666024, 162);
+  addRow('RB15', 483710, 5665973, 162);
+  addRow('RB16', 484583, 5666036, 162);
+  document.getElementById('inputCRS').value = 'EPSG:25833';
+  document.getElementById('workCRS').value = 'EPSG:25833';
+});
+
+// Start with one blank row
+addRow();
+</script>
+</body>
+</html>
